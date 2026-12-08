@@ -1,0 +1,1351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>✨ 异世界小精灵 · 星光守护</title>
+    <style>
+        :root {
+            --bg: #0a0a1a;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: var(--bg);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: 'Georgia', 'Times New Roman', serif;
+            cursor: none;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+        }
+
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 自定义光标 */
+        .cursor-glow {
+            position: fixed;
+            pointer-events: none;
+            z-index: 999;
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(180, 220, 255, 0.7) 0%, rgba(160, 200, 255, 0.2) 40%, transparent 70%);
+            transform: translate(-50%, -50%);
+            transition: width 0.15s, height 0.15s, background 0.15s;
+            mix-blend-mode: screen;
+        }
+        .cursor-glow.collecting {
+            width: 50px;
+            height: 50px;
+            background: radial-gradient(circle, rgba(255, 220, 140, 0.9) 0%, rgba(255, 180, 80, 0.4) 40%, transparent 70%);
+        }
+        .cursor-glow.hit {
+            width: 55px;
+            height: 55px;
+            background: radial-gradient(circle, rgba(255, 100, 100, 0.9) 0%, rgba(200, 50, 80, 0.5) 40%, transparent 70%);
+            animation: cursorShake 0.3s ease-out;
+        }
+        @keyframes cursorShake {
+            0%,
+            100% {
+                transform: translate(-50%, -50%) scale(1);
+            }
+            25% {
+                transform: translate(-48%, -52%) scale(1.3);
+            }
+            50% {
+                transform: translate(-52%, -48%) scale(0.9);
+            }
+            75% {
+                transform: translate(-49%, -51%) scale(1.2);
+            }
+        }
+
+        /* 移动端触摸提示 */
+        @media (max-width: 768px) {
+            .cursor-glow {
+                width: 40px;
+                height: 40px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+    <div class="cursor-glow" id="cursorGlow"></div>
+
+    <script>
+        (function() {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const cursorGlow = document.getElementById('cursorGlow');
+
+            // ==================== 画布尺寸 ====================
+            let W, H;
+
+            function resize() {
+                W = canvas.width = window.innerWidth;
+                H = canvas.height = window.innerHeight;
+            }
+            resize();
+            window.addEventListener('resize', resize);
+
+            // ==================== 鼠标/触摸位置 ====================
+            let targetX = W / 2;
+            let targetY = H / 2;
+            let mouseActive = false;
+            let isTouchDevice = false;
+
+            // 精灵当前位置（带缓动）
+            let spriteX = W / 2;
+            let spriteY = H / 2;
+
+            document.addEventListener('mousemove', (e) => {
+                targetX = e.clientX;
+                targetY = e.clientY;
+                mouseActive = true;
+                if (cursorGlow) {
+                    cursorGlow.style.left = e.clientX + 'px';
+                    cursorGlow.style.top = e.clientY + 'px';
+                }
+            });
+
+            document.addEventListener('touchmove', (e) => {
+                e.preventDefault();
+                targetX = e.touches[0].clientX;
+                targetY = e.touches[0].clientY;
+                mouseActive = true;
+                isTouchDevice = true;
+                if (cursorGlow) {
+                    cursorGlow.style.left = e.touches[0].clientX + 'px';
+                    cursorGlow.style.top = e.touches[0].clientY + 'px';
+                }
+            }, { passive: false });
+
+            document.addEventListener('touchstart', (e) => {
+                targetX = e.touches[0].clientX;
+                targetY = e.touches[0].clientY;
+                mouseActive = true;
+                isTouchDevice = true;
+                if (cursorGlow) {
+                    cursorGlow.style.left = e.touches[0].clientX + 'px';
+                    cursorGlow.style.top = e.touches[0].clientY + 'px';
+                    cursorGlow.style.opacity = '1';
+                }
+            }, { passive: false });
+
+            document.addEventListener('touchend', () => {
+                if (cursorGlow && isTouchDevice) {
+                    cursorGlow.style.opacity = '0.5';
+                }
+            });
+
+            // 桌面端光标样式
+            if (cursorGlow) {
+                cursorGlow.style.opacity = '1';
+            }
+
+            // ==================== 游戏状态 ====================
+            const STATE = {
+                PLAYING: 'playing',
+                GAMEOVER: 'gameover',
+                INTRO: 'intro',
+            };
+
+            let gameState = STATE.INTRO;
+            let score = 0;
+            let lives = 5;
+            let comboCount = 0;
+            let comboTimer = 0;
+            let maxCombo = 0;
+            let invincibleTimer = 0;
+            let shakeAmount = 0;
+            let shakeDuration = 0;
+            let gameTime = 0;
+            let difficultyLevel = 1;
+            let screenFlash = 0;
+            let introAlpha = 0;
+            let introFadeDir = 1;
+
+            // ==================== 星空背景 ====================
+            const stars = [];
+            const STAR_COUNT = 180;
+            for (let i = 0; i < STAR_COUNT; i++) {
+                stars.push({
+                    x: Math.random() * 2000,
+                    y: Math.random() * 2000,
+                    r: Math.random() * 1.8 + 0.3,
+                    twinkleSpeed: Math.random() * 0.03 + 0.005,
+                    twinkleOffset: Math.random() * Math.PI * 2,
+                    hue: 30 + Math.random() * 60, // 暖金色到冷白
+                    alpha: Math.random() * 0.7 + 0.3,
+                });
+            }
+
+            // 极光带
+            const auroraRibbons = [];
+            for (let i = 0; i < 5; i++) {
+                auroraRibbons.push({
+                    offsetY: Math.random() * H * 0.5 + H * 0.05,
+                    amplitude: Math.random() * 80 + 40,
+                    wavelength: Math.random() * 0.008 + 0.003,
+                    speed: Math.random() * 0.4 + 0.15,
+                    hue: 180 + Math.random() * 100,
+                    alpha: Math.random() * 0.15 + 0.05,
+                    phase: Math.random() * Math.PI * 2,
+                });
+            }
+
+            // 背景漂浮粒子（异世界孢子）
+            const bgSpores = [];
+            const SPORE_COUNT = 40;
+            for (let i = 0; i < SPORE_COUNT; i++) {
+                bgSpores.push({
+                    x: Math.random() * W,
+                    y: Math.random() * H,
+                    r: Math.random() * 3 + 1.5,
+                    vx: (Math.random() - 0.5) * 0.3,
+                    vy: (Math.random() - 0.5) * 0.5 - 0.2,
+                    hue: 120 + Math.random() * 160,
+                    alpha: Math.random() * 0.5 + 0.2,
+                    pulseSpeed: Math.random() * 0.04 + 0.01,
+                    pulseOffset: Math.random() * Math.PI * 2,
+                });
+            }
+
+            // ==================== 地面发光蘑菇 ====================
+            const mushrooms = [];
+            const MUSHROOM_COUNT = 8;
+            for (let i = 0; i < MUSHROOM_COUNT; i++) {
+                mushrooms.push({
+                    x: Math.random() * W,
+                    groundY: H - 20 - Math.random() * 50,
+                    stemHeight: Math.random() * 35 + 20,
+                    capRadius: Math.random() * 18 + 10,
+                    glowHue: 160 + Math.random() * 80,
+                    glowAlpha: Math.random() * 0.6 + 0.3,
+                    swayPhase: Math.random() * Math.PI * 2,
+                    swaySpeed: Math.random() * 0.015 + 0.005,
+                    swayAmount: Math.random() * 8 + 3,
+                });
+            }
+
+            // ==================== 巨行星 ====================
+            const giantPlanet = {
+                x: W * 0.78,
+                y: H * 0.22,
+                radius: Math.min(W, H) * 0.13,
+                ringRatio: 1.7,
+                hue: 260,
+                alpha: 0.25,
+                driftX: 0,
+                driftY: 0,
+                driftSpeed: 0.0003,
+            };
+
+            // ==================== 游戏对象 ====================
+            // 星光粒子（收集物）
+            const starlights = [];
+            const STARLIGHT_MAX = 25;
+            let starlightSpawnTimer = 0;
+
+            // 暗影球（障碍物）
+            const shadowOrbs = [];
+            const SHADOW_MAX = 6;
+            let shadowSpawnTimer = 0;
+
+            // 彩虹水晶（稀有奖励）
+            let rainbowCrystal = null;
+            let crystalTimer = 0;
+            const CRYSTAL_INTERVAL = 18; // 秒
+
+            // 特效粒子
+            const fxParticles = [];
+
+            // 精灵光点轨迹
+            const spriteTrail = [];
+            const TRAIL_MAX = 35;
+
+            // ==================== 辅助函数 ====================
+            function rand(min, max) {
+                return Math.random() * (max - min) + min;
+            }
+
+            function randInt(min, max) {
+                return Math.floor(rand(min, max + 1));
+            }
+
+            function dist(x1, y1, x2, y2) {
+                return Math.hypot(x2 - x1, y2 - y1);
+            }
+
+            function lerp(a, b, t) {
+                return a + (b - a) * t;
+            }
+
+            function hslToRgb(h, s, l) {
+                h /= 360;
+                let r, g, b;
+                if (s === 0) {
+                    r = g = b = l;
+                } else {
+                    const hue2rgb = (p, q, t) => {
+                        if (t < 0) t += 1;
+                        if (t > 1) t -= 1;
+                        if (t < 1 / 6) return p + (q - p) * 6 * t;
+                        if (t < 1 / 2) return q;
+                        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+                        return p;
+                    };
+                    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+                    const p = 2 * l - q;
+                    r = hue2rgb(p, q, h + 1 / 3);
+                    g = hue2rgb(p, q, h);
+                    b = hue2rgb(p, q, h - 1 / 3);
+                }
+                return [
+                    Math.round(r * 255),
+                    Math.round(g * 255),
+                    Math.round(b * 255)
+                ];
+            }
+
+            // ==================== 生成星光 ====================
+            function spawnStarlight() {
+                const margin = 40;
+                const x = rand(margin, W - margin);
+                const y = rand(-60, -10);
+                const targetGround = rand(H * 0.5, H - 60);
+                starlights.push({
+                    x,
+                    y,
+                    r: rand(4, 9),
+                    vy: rand(1.2, 2.8),
+                    vx: rand(-0.5, 0.5),
+                    wobbleAmp: rand(0.3, 1.5),
+                    wobbleSpeed: rand(0.02, 0.06),
+                    wobbleOffset: Math.random() * Math.PI * 2,
+                    hue: 40 + Math.random() * 25,
+                    alpha: 1,
+                    sparkleTimer: Math.random() * Math.PI * 2,
+                    sparkleSpeed: rand(0.08, 0.2),
+                });
+            }
+
+            // ==================== 生成暗影球 ====================
+            function spawnShadowOrb() {
+                // 从边缘出现，偏向精灵位置
+                const side = randInt(0, 3);
+                let x, y;
+                const margin = 30;
+                switch (side) {
+                    case 0:
+                        x = rand(margin, W - margin);
+                        y = -margin;
+                        break; // 顶部
+                    case 1:
+                        x = W + margin;
+                        y = rand(margin, H - margin);
+                        break; // 右侧
+                    case 2:
+                        x = rand(margin, W - margin);
+                        y = H + margin;
+                        break; // 底部
+                    case 3:
+                        x = -margin;
+                        y = rand(margin, H - margin);
+                        break; // 左侧
+                }
+                const angleToSprite = Math.atan2(spriteY - y, spriteX - x);
+                const baseAngle = angleToSprite + rand(-0.7, 0.7);
+                const speed = rand(1.5, 3.5 + difficultyLevel * 0.4);
+                shadowOrbs.push({
+                    x,
+                    y,
+                    r: rand(14, 26),
+                    vx: Math.cos(baseAngle) * speed,
+                    vy: Math.sin(baseAngle) * speed,
+                    hue: rand(260, 310),
+                    alpha: 0.85,
+                    pulsePhase: Math.random() * Math.PI * 2,
+                    pulseSpeed: rand(0.03, 0.07),
+                    innerGlow: rand(0.3, 0.6),
+                });
+            }
+
+            // ==================== 生成特效粒子 ====================
+            function spawnFxParticles(x, y, count, hue, spread, life, sizeRange) {
+                for (let i = 0; i < count; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = rand(spread * 0.3, spread);
+                    fxParticles.push({
+                        x,
+                        y,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        life: life,
+                        maxLife: life,
+                        hue: hue + rand(-20, 20),
+                        r: rand(sizeRange[0], sizeRange[1]),
+                        alpha: 1,
+                    });
+                }
+            }
+
+            // ==================== 重置游戏 ====================
+            function resetGame() {
+                score = 0;
+                lives = 5;
+                comboCount = 0;
+                comboTimer = 0;
+                maxCombo = 0;
+                invincibleTimer = 0;
+                shakeAmount = 0;
+                shakeDuration = 0;
+                gameTime = 0;
+                difficultyLevel = 1;
+                screenFlash = 0;
+                starlights.length = 0;
+                shadowOrbs.length = 0;
+                fxParticles.length = 0;
+                spriteTrail.length = 0;
+                rainbowCrystal = null;
+                crystalTimer = 0;
+                starlightSpawnTimer = 0;
+                shadowSpawnTimer = 0;
+                spriteX = targetX;
+                spriteY = targetY;
+                gameState = STATE.PLAYING;
+            }
+
+            // ==================== 绘制函数 ====================
+            function drawStarBackground(time) {
+                // 深空渐变
+                const grad = ctx.createRadialGradient(W * 0.5, H * 0.3, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.9);
+                grad.addColorStop(0, '#0d0d2b');
+                grad.addColorStop(0.4, '#0a0a24');
+                grad.addColorStop(0.7, '#06061a');
+                grad.addColorStop(1, '#020210');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, W, H);
+
+                // 极光带
+                auroraRibbons.forEach((ribbon) => {
+                    ribbon.phase += ribbon.speed * 0.016;
+                    ctx.save();
+                    ctx.globalAlpha = ribbon.alpha;
+                    const baseY = ribbon.offsetY + Math.sin(time * 0.0003 + ribbon.phase) * 30;
+                    for (let x = -50; x < W + 50; x += 3) {
+                        const y = baseY + Math.sin(x * ribbon.wavelength + ribbon.phase) * ribbon.amplitude;
+                        const [r, g, b] = hslToRgb(ribbon.hue, 0.7, 0.5);
+                        ctx.fillStyle = `rgba(${r},${g},${b},0.06)`;
+                        ctx.beginPath();
+                        ctx.arc(x, y, rand(20, 60), 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                });
+
+                // 星星
+                stars.forEach((star) => {
+                    const twinkle = Math.sin(time * star.twinkleSpeed + star.twinkleOffset) * 0.4 + 0.6;
+                    const alpha = star.alpha * twinkle;
+                    const [r, g, b] = hslToRgb(star.hue, 0.5, 0.7 + twinkle * 0.3);
+                    ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+                    ctx.beginPath();
+                    // 十字星效果
+                    const sx = star.x % W;
+                    const sy = star.y % H;
+                    ctx.arc(sx, sy, star.r, 0, Math.PI * 2);
+                    ctx.fill();
+                    if (twinkle > 0.75) {
+                        ctx.fillStyle = `rgba(${r},${g},${b},${alpha * 0.5})`;
+                        ctx.beginPath();
+                        ctx.arc(sx, sy, star.r * 3.5, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                });
+
+                // 巨行星
+                const planet = giantPlanet;
+                planet.driftX += planet.driftSpeed * 0.016;
+                planet.driftY += planet.driftSpeed * 0.7 * 0.016;
+                const px = planet.x + Math.sin(planet.driftX) * 40;
+                const py = planet.y + Math.cos(planet.driftY) * 25;
+                ctx.save();
+                ctx.globalAlpha = planet.alpha;
+                // 光环
+                ctx.strokeStyle = `hsla(${planet.hue},50%,60%,0.5)`;
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.ellipse(px, py, planet.radius * planet.ringRatio, planet.radius * 0.3, -0.35, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = `hsla(${planet.hue},40%,70%,0.3)`;
+                ctx.beginPath();
+                ctx.ellipse(px, py, planet.radius * planet.ringRatio + 8, planet.radius * 0.3 + 2, -0.35, 0, Math.PI * 2);
+                ctx.stroke();
+                // 行星体
+                const pGrad = ctx.createRadialGradient(px - planet.radius * 0.2, py - planet.radius * 0.2, planet.radius *
+                    0.1, px, py, planet.radius);
+                pGrad.addColorStop(0, `hsla(${planet.hue},30%,45%,0.8)`);
+                pGrad.addColorStop(0.6, `hsla(${planet.hue},40%,25%,0.6)`);
+                pGrad.addColorStop(1, `hsla(${planet.hue},50%,10%,0.2)`);
+                ctx.fillStyle = pGrad;
+                ctx.beginPath();
+                ctx.arc(px, py, planet.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+
+                // 背景孢子
+                bgSpores.forEach((spore) => {
+                    spore.x += spore.vx;
+                    spore.y += spore.vy;
+                    if (spore.x < -20) spore.x = W + 20;
+                    if (spore.x > W + 20) spore.x = -20;
+                    if (spore.y < -20) spore.y = H + 20;
+                    if (spore.y > H + 20) spore.y = -20;
+                    const pulse = Math.sin(time * spore.pulseSpeed + spore.pulseOffset) * 0.5 + 0.5;
+                    const alpha = spore.alpha * (0.5 + pulse * 0.5);
+                    const [r, g, b] = hslToRgb(spore.hue, 0.6, 0.55 + pulse * 0.3);
+                    ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(spore.x, spore.y, spore.r * (0.7 + pulse * 0.6), 0, Math.PI * 2);
+                    ctx.fill();
+                    // 微光晕
+                    ctx.fillStyle = `rgba(${r},${g},${b},${alpha * 0.25})`;
+                    ctx.beginPath();
+                    ctx.arc(spore.x, spore.y, spore.r * 3, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+            }
+
+            function drawMushrooms(time) {
+                mushrooms.forEach((shroom) => {
+                    const sway = Math.sin(time * shroom.swaySpeed + shroom.swayPhase) * shroom.swayAmount;
+                    const sx = shroom.x + sway;
+                    const sy = shroom.groundY;
+                    const stemTop = sy - shroom.stemHeight;
+
+                    // 光晕
+                    const glowGrad = ctx.createRadialGradient(sx, stemTop, shroom.capRadius * 0.3, sx, stemTop,
+                        shroom.capRadius * 2.5);
+                    glowGrad.addColorStop(0, `hsla(${shroom.glowHue},70%,60%,${shroom.glowAlpha})`);
+                    glowGrad.addColorStop(0.5, `hsla(${shroom.glowHue},60%,40%,${shroom.glowAlpha * 0.3})`);
+                    glowGrad.addColorStop(1, 'transparent');
+                    ctx.fillStyle = glowGrad;
+                    ctx.beginPath();
+                    ctx.arc(sx, stemTop, shroom.capRadius * 2.5, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // 茎
+                    ctx.strokeStyle = `hsla(${shroom.glowHue},30%,70%,0.7)`;
+                    ctx.lineWidth = shroom.capRadius * 0.55;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(sx, sy);
+                    ctx.lineTo(sx, stemTop + shroom.capRadius * 0.3);
+                    ctx.stroke();
+                    ctx.lineWidth = shroom.capRadius * 0.3;
+                    ctx.strokeStyle = `hsla(${shroom.glowHue},20%,85%,0.5)`;
+                    ctx.stroke();
+
+                    // 伞盖
+                    const capGrad = ctx.createRadialGradient(sx - shroom.capRadius * 0.2, stemTop - shroom.capRadius * 0.2,
+                        shroom.capRadius * 0.1, sx, stemTop, shroom.capRadius);
+                    capGrad.addColorStop(0, `hsla(${shroom.glowHue},60%,70%,0.85)`);
+                    capGrad.addColorStop(0.7, `hsla(${shroom.glowHue},50%,40%,0.7)`);
+                    capGrad.addColorStop(1, `hsla(${shroom.glowHue},40%,20%,0.4)`);
+                    ctx.fillStyle = capGrad;
+                    ctx.beginPath();
+                    ctx.arc(sx, stemTop, shroom.capRadius, Math.PI, 0, false);
+                    ctx.fill();
+
+                    // 斑点
+                    for (let s = 0; s < 3; s++) {
+                        const spotAngle = rand(-1.2, 1.2);
+                        const spotDist = rand(shroom.capRadius * 0.2, shroom.capRadius * 0.7);
+                        const spotX = sx + Math.cos(spotAngle) * spotDist;
+                        const spotY = stemTop - Math.abs(Math.sin(spotAngle)) * shroom.capRadius * 0.8;
+                        ctx.fillStyle = `hsla(${shroom.glowHue + 40},80%,85%,0.7)`;
+                        ctx.beginPath();
+                        ctx.arc(spotX, spotY, shroom.capRadius * rand(0.12, 0.25), 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                });
+            }
+
+            function drawGround() {
+                // 地面剪影
+                const groundGrad = ctx.createLinearGradient(0, H - 60, 0, H);
+                groundGrad.addColorStop(0, 'rgba(8,6,18,0.6)');
+                groundGrad.addColorStop(0.5, 'rgba(10,8,22,0.85)');
+                groundGrad.addColorStop(1, 'rgba(4,3,12,0.95)');
+                ctx.fillStyle = groundGrad;
+                ctx.fillRect(0, H - 60, W, 60);
+
+                // 草地轮廓
+                ctx.fillStyle = 'rgba(15,12,30,0.7)';
+                ctx.beginPath();
+                ctx.moveTo(0, H - 55);
+                for (let x = 0; x < W; x += 15) {
+                    ctx.lineTo(x, H - 55 + Math.sin(x * 0.02) * 8 + Math.sin(x * 0.05) * 5);
+                }
+                ctx.lineTo(W, H);
+                ctx.lineTo(0, H);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            function drawSpriteTrail() {
+                if (spriteTrail.length < 2) return;
+                for (let i = 0; i < spriteTrail.length; i++) {
+                    const t = spriteTrail[i];
+                    const alpha = (i / spriteTrail.length) * 0.5;
+                    const r = t.r * (i / spriteTrail.length);
+                    const [rr, gg, bb] = hslToRgb(t.hue, 0.7, 0.6);
+                    ctx.fillStyle = `rgba(${rr},${gg},${bb},${alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(t.x, t.y, Math.max(r, 0.5), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            function drawSprite(x, y, time, invincible) {
+                // 无敌闪烁
+                if (invincible && Math.floor(time * 20) % 2 === 0) return;
+
+                const wingFlap = Math.sin(time * 0.12) * 0.5 + 0.5; // 0-1 翅膀扇动
+
+                // 外层光晕
+                const outerGlow = ctx.createRadialGradient(x, y, 8, x, y, 50);
+                outerGlow.addColorStop(0, 'rgba(180,220,255,0.5)');
+                outerGlow.addColorStop(0.4, 'rgba(140,200,240,0.2)');
+                outerGlow.addColorStop(1, 'transparent');
+                ctx.fillStyle = outerGlow;
+                ctx.beginPath();
+                ctx.arc(x, y, 50, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 中层光晕
+                const midGlow = ctx.createRadialGradient(x, y, 4, x, y, 22);
+                midGlow.addColorStop(0, 'rgba(200,240,255,0.6)');
+                midGlow.addColorStop(1, 'transparent');
+                ctx.fillStyle = midGlow;
+                ctx.beginPath();
+                ctx.arc(x, y, 22, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 翅膀（后面）
+                ctx.save();
+                ctx.translate(x, y);
+                const wingSpread = 0.4 + wingFlap * 0.6;
+                // 左翅
+                ctx.fillStyle = 'rgba(200,180,240,0.55)';
+                ctx.beginPath();
+                ctx.ellipse(-10, -4, 16 * wingSpread, 7, -0.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(220,200,255,0.35)';
+                ctx.beginPath();
+                ctx.ellipse(-9, -5, 13 * wingSpread, 5, -0.5, 0, Math.PI * 2);
+                ctx.fill();
+                // 右翅
+                ctx.fillStyle = 'rgba(200,180,240,0.55)';
+                ctx.beginPath();
+                ctx.ellipse(10, -4, 16 * wingSpread, 7, 0.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'rgba(220,200,255,0.35)';
+                ctx.beginPath();
+                ctx.ellipse(9, -5, 13 * wingSpread, 5, 0.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 身体
+                const bodyGrad = ctx.createRadialGradient(-2, -3, 2, 0, 1, 12);
+                bodyGrad.addColorStop(0, '#d8f5f0');
+                bodyGrad.addColorStop(0.5, '#a8e6d8');
+                bodyGrad.addColorStop(1, '#5cbfa8');
+                ctx.fillStyle = bodyGrad;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 11, 13, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 肚子高光
+                const bellyGrad = ctx.createRadialGradient(1, 3, 1, 0, 2, 8);
+                bellyGrad.addColorStop(0, 'rgba(255,255,255,0.7)');
+                bellyGrad.addColorStop(1, 'rgba(255,255,255,0)');
+                ctx.fillStyle = bellyGrad;
+                ctx.beginPath();
+                ctx.ellipse(0, 2, 7, 9, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 触角
+                const antAngle = Math.sin(time * 0.08) * 0.2;
+                ctx.strokeStyle = '#7dd4c0';
+                ctx.lineWidth = 1.5;
+                ctx.lineCap = 'round';
+                // 左触角
+                ctx.beginPath();
+                ctx.moveTo(-3, -11);
+                ctx.quadraticCurveTo(-8, -22, -7 + antAngle * 5, -26);
+                ctx.stroke();
+                ctx.fillStyle = '#c8f7ed';
+                ctx.beginPath();
+                ctx.arc(-7 + antAngle * 5, -26, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+                // 右触角
+                ctx.beginPath();
+                ctx.moveTo(3, -11);
+                ctx.quadraticCurveTo(8, -22, 7 - antAngle * 5, -26);
+                ctx.stroke();
+                ctx.fillStyle = '#c8f7ed';
+                ctx.beginPath();
+                ctx.arc(7 - antAngle * 5, -26, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 眼睛
+                const eyeY = -4;
+                // 眼白
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.ellipse(-4, eyeY, 4.5, 5.5, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(4, eyeY, 4.5, 5.5, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // 瞳孔（看向鼠标方向）
+                const lookDx = ((targetX - x) / Math.max(W, H)) * 2;
+                const lookDy = ((targetY - y) / Math.max(W, H)) * 2;
+                const clampedLookDx = Math.max(-1.5, Math.min(1.5, lookDx));
+                const clampedLookDy = Math.max(-1.5, Math.min(1.5, lookDy));
+                ctx.fillStyle = '#1a1a3a';
+                ctx.beginPath();
+                ctx.arc(-4 + clampedLookDx, eyeY + clampedLookDy, 2.2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(4 + clampedLookDx, eyeY + clampedLookDy, 2.2, 0, Math.PI * 2);
+                ctx.fill();
+                // 高光点
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(-4.8 + clampedLookDx, eyeY - 1.5 + clampedLookDy, 1.1, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(3.2 + clampedLookDx, eyeY - 1.5 + clampedLookDy, 1.1, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 小嘴
+                ctx.strokeStyle = '#7ab8a8';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.arc(0, 2, 3, 0.15, Math.PI - 0.15);
+                ctx.stroke();
+
+                // 小手
+                ctx.fillStyle = '#b8e8d8';
+                ctx.beginPath();
+                ctx.arc(-9, 3, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(9, 3, 3, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            function drawStarlight(sl, time) {
+                const sparkle = Math.sin(time * sl.sparkleSpeed + sl.sparkleTimer) * 0.4 + 0.6;
+                const [r, g, b] = hslToRgb(sl.hue, 0.9, 0.55 + sparkle * 0.4);
+
+                // 光晕
+                const glowGrad = ctx.createRadialGradient(sl.x, sl.y, sl.r * 0.3, sl.x, sl.y, sl.r * 3.5);
+                glowGrad.addColorStop(0, `rgba(${r},${g},${b},0.8)`);
+                glowGrad.addColorStop(0.4, `rgba(${r},${g},${b},0.35)`);
+                glowGrad.addColorStop(1, 'transparent');
+                ctx.fillStyle = glowGrad;
+                ctx.beginPath();
+                ctx.arc(sl.x, sl.y, sl.r * 3.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 核心
+                const coreGrad = ctx.createRadialGradient(sl.x, sl.y, 0, sl.x, sl.y, sl.r);
+                coreGrad.addColorStop(0, '#fffef5');
+                coreGrad.addColorStop(0.3, `rgba(${r},${g},${b},0.9)`);
+                coreGrad.addColorStop(1, `rgba(${r},${Math.round(g*0.7)},${Math.round(b*0.5)},0.5)`);
+                ctx.fillStyle = coreGrad;
+                ctx.beginPath();
+                ctx.arc(sl.x, sl.y, sl.r, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 十字光芒
+                if (sparkle > 0.65) {
+                    ctx.strokeStyle = `rgba(255,255,220,${sparkle * 0.5})`;
+                    ctx.lineWidth = 0.8;
+                    ctx.beginPath();
+                    ctx.moveTo(sl.x - sl.r * 2, sl.y);
+                    ctx.lineTo(sl.x + sl.r * 2, sl.y);
+                    ctx.moveTo(sl.x, sl.y - sl.r * 2);
+                    ctx.lineTo(sl.x, sl.y + sl.r * 2);
+                    ctx.stroke();
+                }
+            }
+
+            function drawShadowOrb(orb, time) {
+                const pulse = Math.sin(time * orb.pulseSpeed + orb.pulsePhase) * 0.25 + 0.75;
+                const r = orb.r * pulse;
+                const [hr, hg, hb] = hslToRgb(orb.hue, 0.7, 0.2);
+
+                // 外层暗影
+                const outerGrad = ctx.createRadialGradient(orb.x, orb.y, r * 0.5, orb.x, orb.y, r * 2.2);
+                outerGrad.addColorStop(0, `rgba(${hr},${hg},${hb},0.7)`);
+                outerGrad.addColorStop(0.5, `rgba(${hr},${hg},${hb},0.25)`);
+                outerGrad.addColorStop(1, 'transparent');
+                ctx.fillStyle = outerGrad;
+                ctx.beginPath();
+                ctx.arc(orb.x, orb.y, r * 2.2, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 核心
+                const coreGrad = ctx.createRadialGradient(orb.x - r * 0.2, orb.y - r * 0.2, r * 0.1, orb.x, orb.y, r);
+                coreGrad.addColorStop(0, `rgba(${Math.round(hr*1.3)},${Math.round(hg*0.8)},${Math.round(hb*1.2)},0.9)`);
+                coreGrad.addColorStop(0.6, `rgba(${hr},${hg},${hb},0.7)`);
+                coreGrad.addColorStop(1, `rgba(${Math.round(hr*0.5)},${Math.round(hg*0.3)},${Math.round(hb*0.6)},0.3)`);
+                ctx.fillStyle = coreGrad;
+                ctx.beginPath();
+                ctx.arc(orb.x, orb.y, r, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 内部亮纹
+                ctx.fillStyle = `rgba(${Math.round(hr*1.5)},${Math.round(hg*1.2)},${Math.round(hb*1.4)},0.35)`;
+                ctx.beginPath();
+                ctx.arc(orb.x - r * 0.25, orb.y - r * 0.25, r * 0.45, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function drawRainbowCrystal(crystal, time) {
+                if (!crystal) return;
+                const pulse = Math.sin(time * 0.05) * 0.3 + 0.7;
+                const rx = crystal.x;
+                const ry = crystal.y;
+                const size = crystal.r;
+
+                // 彩虹光晕
+                const rainbowGlow = ctx.createRadialGradient(rx, ry, size * 0.3, rx, ry, size * 2.5);
+                rainbowGlow.addColorStop(0, 'rgba(255,255,255,0.8)');
+                rainbowGlow.addColorStop(0.2, 'rgba(255,200,150,0.5)');
+                rainbowGlow.addColorStop(0.4, 'rgba(200,180,255,0.3)');
+                rainbowGlow.addColorStop(0.7, 'rgba(150,200,255,0.15)');
+                rainbowGlow.addColorStop(1, 'transparent');
+                ctx.fillStyle = rainbowGlow;
+                ctx.beginPath();
+                ctx.arc(rx, ry, size * 2.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 晶体形状
+                ctx.save();
+                ctx.translate(rx, ry);
+                ctx.rotate(time * 0.015);
+                const scale = pulse;
+                ctx.scale(scale, scale);
+
+                // 六边形晶体
+                const crystalGrad = ctx.createLinearGradient(-size, -size, size, size);
+                crystalGrad.addColorStop(0, 'rgba(255,220,180,0.9)');
+                crystalGrad.addColorStop(0.25, 'rgba(255,180,220,0.8)');
+                crystalGrad.addColorStop(0.5, 'rgba(200,200,255,0.85)');
+                crystalGrad.addColorStop(0.75, 'rgba(180,220,255,0.8)');
+                crystalGrad.addColorStop(1, 'rgba(220,255,220,0.9)');
+                ctx.fillStyle = crystalGrad;
+                ctx.beginPath();
+                const sides = 6;
+                for (let i = 0; i < sides; i++) {
+                    const angle = (i / sides) * Math.PI * 2 - Math.PI / 2;
+                    const px = Math.cos(angle) * size;
+                    const py = Math.sin(angle) * size;
+                    if (i === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // 中心亮点
+                ctx.fillStyle = 'rgba(255,255,255,0.9)';
+                ctx.beginPath();
+                ctx.arc(0, 0, size * 0.35, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            function drawFxParticles() {
+                fxParticles.forEach((p) => {
+                    const alpha = p.alpha * (p.life / p.maxLife);
+                    const [r, g, b] = hslToRgb(p.hue, 0.8, 0.55);
+                    ctx.fillStyle = `rgba(${r},${g},${b},${alpha})`;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.r * (p.life / p.maxLife), 0, Math.PI * 2);
+                    ctx.fill();
+                });
+            }
+
+            function drawUI(time) {
+                // 分数 - 梦幻风格
+                ctx.fillStyle = 'rgba(255,255,240,0.9)';
+                ctx.font = 'bold 22px "Georgia", "Times New Roman", serif';
+                ctx.textAlign = 'left';
+                ctx.shadowColor = 'rgba(180,200,255,0.6)';
+                ctx.shadowBlur = 12;
+                ctx.fillText(`✨ 星光: ${score}`, 20, 38);
+                ctx.shadowBlur = 0;
+
+                // Combo
+                if (comboCount >= 3 && comboTimer > 0) {
+                    const comboAlpha = Math.min(1, comboTimer / 0.8);
+                    const comboScale = 1 + (comboCount - 3) * 0.15;
+                    ctx.save();
+                    ctx.globalAlpha = comboAlpha;
+                    ctx.fillStyle = '#ffe8a0';
+                    ctx.font = `bold ${Math.round(18*comboScale)}px "Georgia", "Times New Roman", serif`;
+                    ctx.textAlign = 'center';
+                    ctx.shadowColor = 'rgba(255,180,60,0.8)';
+                    ctx.shadowBlur = 15;
+                    ctx.fillText(`🔥 ${comboCount}连击! ×${comboCount}`, W / 2, 55);
+                    ctx.shadowBlur = 0;
+                    ctx.restore();
+                }
+
+                // 生命值
+                ctx.textAlign = 'right';
+                ctx.font = '20px sans-serif';
+                let heartsStr = '';
+                for (let i = 0; i < lives; i++) heartsStr += '💚';
+                for (let i = lives; i < 5; i++) heartsStr += '🖤';
+                ctx.fillText(heartsStr, W - 20, 38);
+
+                // 游戏结束画面
+                if (gameState === STATE.GAMEOVER) {
+                    // 半透明遮罩
+                    ctx.fillStyle = 'rgba(5,3,20,0.75)';
+                    ctx.fillRect(0, 0, W, H);
+
+                    // 标题
+                    ctx.fillStyle = '#fff';
+                    ctx.font = 'bold 36px "Georgia", "Times New Roman", serif';
+                    ctx.textAlign = 'center';
+                    ctx.shadowColor = 'rgba(150,180,255,0.7)';
+                    ctx.shadowBlur = 20;
+                    ctx.fillText('🌌 冒险结束 🌌', W / 2, H / 2 - 55);
+                    ctx.shadowBlur = 0;
+
+                    ctx.fillStyle = '#e0d8f0';
+                    ctx.font = '20px "Georgia", "Times New Roman", serif';
+                    ctx.fillText(`收集星光: ${score} 颗`, W / 2, H / 2 - 5);
+                    ctx.fillText(`最高连击: ${maxCombo} 连击`, W / 2, H / 2 + 30);
+                    ctx.fillText(`难度等级: ${difficultyLevel}`, W / 2, H / 2 + 60);
+
+                    ctx.fillStyle = '#ffd8a0';
+                    ctx.font = 'bold 22px "Georgia", "Times New Roman", serif';
+                    const pulseHint = Math.sin(time * 0.04) * 0.4 + 0.6;
+                    ctx.globalAlpha = 0.6 + pulseHint * 0.4;
+                    ctx.fillText('点击任意位置 ✦ 重新开始', W / 2, H / 2 + 115);
+                    ctx.globalAlpha = 1;
+                }
+
+                // 介绍画面
+                if (gameState === STATE.INTRO) {
+                    introAlpha += introFadeDir * 0.012;
+                    if (introAlpha >= 1) { introAlpha = 1;
+                        introFadeDir = -1; }
+                    if (introAlpha <= 0.4) { introAlpha = 0.4;
+                        introFadeDir = 1; }
+
+                    ctx.fillStyle = 'rgba(5,3,18,0.5)';
+                    ctx.fillRect(0, 0, W, H);
+
+                    ctx.fillStyle = '#fff';
+                    ctx.font = 'bold 32px "Georgia", "Times New Roman", serif';
+                    ctx.textAlign = 'center';
+                    ctx.shadowColor = 'rgba(180,220,255,0.8)';
+                    ctx.shadowBlur = 18;
+                    ctx.fillText('🧚 异世界小精灵 🧚', W / 2, H / 2 - 40);
+                    ctx.shadowBlur = 0;
+
+                    ctx.fillStyle = '#d0d8f0';
+                    ctx.font = '17px "Georgia", "Times New Roman", serif';
+                    ctx.fillText('移动鼠标 → 引导精灵飞行', W / 2, H / 2 + 10);
+                    ctx.fillText('收集 ✨星光  躲避 💜暗影', W / 2, H / 2 + 38);
+
+                    ctx.fillStyle = '#ffd8a0';
+                    ctx.globalAlpha = introAlpha;
+                    ctx.font = 'bold 20px "Georgia", "Times New Roman", serif';
+                    ctx.fillText('点击开始冒险 ✦', W / 2, H / 2 + 80);
+                    ctx.globalAlpha = 1;
+                }
+            }
+
+            // ==================== 更新逻辑 ====================
+            function update(dt) {
+                if (gameState !== STATE.PLAYING) return;
+
+                const time = gameTime;
+
+                // 难度递增
+                difficultyLevel = 1 + Math.floor(gameTime / 25);
+
+                // 精灵缓动跟随
+                const lerpSpeed = 0.12;
+                spriteX = lerp(spriteX, targetX, lerpSpeed);
+                spriteY = lerp(spriteY, targetY, lerpSpeed);
+
+                // 轨迹更新
+                spriteTrail.push({ x: spriteX, y: spriteY, r: rand(2, 5), hue: 160 + rand(-20, 20) });
+                if (spriteTrail.length > TRAIL_MAX) spriteTrail.shift();
+
+                // 无敌时间
+                if (invincibleTimer > 0) invincibleTimer -= dt;
+
+                // 连击计时器
+                if (comboTimer > 0) {
+                    comboTimer -= dt;
+                    if (comboTimer <= 0) comboCount = 0;
+                }
+
+                // 屏幕震动
+                if (shakeDuration > 0) {
+                    shakeDuration -= dt;
+                    shakeAmount = shakeDuration * 3;
+                } else {
+                    shakeAmount = 0;
+                }
+
+                // 屏幕闪光
+                if (screenFlash > 0) screenFlash -= dt;
+
+                // 生成星光
+                starlightSpawnTimer += dt;
+                const spawnRate = Math.max(0.25, 0.8 - difficultyLevel * 0.04);
+                if (starlightSpawnTimer >= spawnRate && starlights.length < STARLIGHT_MAX) {
+                    starlightSpawnTimer = 0;
+                    spawnStarlight();
+                    if (Math.random() < 0.3) spawnStarlight(); // 偶尔双倍
+                }
+
+                // 生成暗影球
+                shadowSpawnTimer += dt;
+                const shadowRate = Math.max(0.6, 2.2 - difficultyLevel * 0.12);
+                if (shadowSpawnTimer >= shadowRate && shadowOrbs.length < SHADOW_MAX + Math.floor(difficultyLevel /
+                    3)) {
+                    shadowSpawnTimer = 0;
+                    spawnShadowOrb();
+                }
+
+                // 彩虹水晶
+                crystalTimer += dt;
+                if (!rainbowCrystal && crystalTimer >= CRYSTAL_INTERVAL) {
+                    crystalTimer = 0;
+                    rainbowCrystal = {
+                        x: rand(60, W - 60),
+                        y: rand(60, H - 100),
+                        r: 16,
+                        life: 10,
+                        alpha: 1,
+                    };
+                }
+                if (rainbowCrystal) {
+                    rainbowCrystal.life -= dt;
+                    if (rainbowCrystal.life <= 0) rainbowCrystal = null;
+                }
+
+                // 更新星光
+                for (let i = starlights.length - 1; i >= 0; i--) {
+                    const sl = starlights[i];
+                    sl.y += sl.vy;
+                    sl.x += sl.vx + Math.sin(time * sl.wobbleSpeed + sl.wobbleOffset) * sl.wobbleAmp;
+                    sl.sparkleTimer += sl.sparkleSpeed;
+                    if (sl.y > H + 40 || sl.x < -40 || sl.x > W + 40) {
+                        starlights.splice(i, 1);
+                    }
+                }
+
+                // 更新暗影球
+                for (let i = shadowOrbs.length - 1; i >= 0; i--) {
+                    const orb = shadowOrbs[i];
+                    orb.x += orb.vx;
+                    orb.y += orb.vy;
+                    orb.pulsePhase += orb.pulseSpeed;
+                    if (orb.x < -60 || orb.x > W + 60 || orb.y < -60 || orb.y > H + 60) {
+                        shadowOrbs.splice(i, 1);
+                    }
+                }
+
+                // 碰撞检测 - 星光
+                const collectRadius = 32;
+                for (let i = starlights.length - 1; i >= 0; i--) {
+                    const sl = starlights[i];
+                    if (dist(spriteX, spriteY, sl.x, sl.y) < collectRadius + sl.r) {
+                        // 收集
+                        comboCount++;
+                        comboTimer = 1.5;
+                        if (comboCount > maxCombo) maxCombo = comboCount;
+                        const bonusMultiplier = Math.min(comboCount, 10);
+                        const gained = 10 * bonusMultiplier;
+                        score += gained;
+                        spawnFxParticles(sl.x, sl.y, 8, sl.hue, 3, 0.6, [1, 4]);
+                        starlights.splice(i, 1);
+
+                        // 光标反馈
+                        if (cursorGlow && !isTouchDevice) {
+                            cursorGlow.classList.add('collecting');
+                            setTimeout(() => cursorGlow.classList.remove('collecting'), 150);
+                        }
+                    }
+                }
+
+                // 碰撞检测 - 暗影球
+                if (invincibleTimer <= 0) {
+                    const hitRadius = 28;
+                    for (let i = shadowOrbs.length - 1; i >= 0; i--) {
+                        const orb = shadowOrbs[i];
+                        if (dist(spriteX, spriteY, orb.x, orb.y) < hitRadius + orb.r * 0.8) {
+                            // 被击中
+                            lives--;
+                            invincibleTimer = 2.0;
+                            shakeDuration = 0.35;
+                            shakeAmount = 12;
+                            screenFlash = 0.25;
+                            comboCount = 0;
+                            comboTimer = 0;
+                            spawnFxParticles(orb.x, orb.y, 20, 0, 6, 0.8, [2, 7]);
+                            shadowOrbs.splice(i, 1);
+
+                            if (cursorGlow && !isTouchDevice) {
+                                cursorGlow.classList.add('hit');
+                                setTimeout(() => cursorGlow.classList.remove('hit'), 300);
+                            }
+
+                            if (lives <= 0) {
+                                gameState = STATE.GAMEOVER;
+                                spawnFxParticles(spriteX, spriteY, 40, 40, 8, 1.5, [2, 8]);
+                                spawnFxParticles(spriteX, spriteY, 25, 200, 6, 1.2, [1, 5]);
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                // 碰撞检测 - 彩虹水晶
+                if (rainbowCrystal) {
+                    if (dist(spriteX, spriteY, rainbowCrystal.x, rainbowCrystal.y) < 40 + rainbowCrystal.r) {
+                        score += 150;
+                        spawnFxParticles(rainbowCrystal.x, rainbowCrystal.y, 30, rainbowCrystal.x % 360, 7, 1.2, [2, 8]);
+                        // 磁吸效果：吸引附近所有星光
+                        starlights.forEach(sl => {
+                            const d = dist(rainbowCrystal.x, rainbowCrystal.y, sl.x, sl.y);
+                            if (d < 200) {
+                                const angle = Math.atan2(rainbowCrystal.y - sl.y, rainbowCrystal.x - sl.x);
+                                sl.vx += Math.cos(angle) * 8;
+                                sl.vy += Math.sin(angle) * 8;
+                            }
+                        });
+                        rainbowCrystal = null;
+                        crystalTimer = 0;
+                    }
+                }
+
+                // 更新特效粒子
+                for (let i = fxParticles.length - 1; i >= 0; i--) {
+                    const p = fxParticles[i];
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    p.life -= dt;
+                    p.alpha = Math.max(0, p.life / p.maxLife);
+                    if (p.life <= 0) fxParticles.splice(i, 1);
+                }
+
+                gameTime += dt;
+            }
+
+            // ==================== 渲染 ====================
+            function render(time) {
+                ctx.clearRect(0, 0, W, H);
+
+                // 屏幕震动偏移
+                let shakeX = 0,
+                    shakeY = 0;
+                if (shakeAmount > 0) {
+                    shakeX = (Math.random() - 0.5) * shakeAmount * 2;
+                    shakeY = (Math.random() - 0.5) * shakeAmount * 2;
+                }
+                ctx.save();
+                ctx.translate(shakeX, shakeY);
+
+                // 背景
+                drawStarBackground(time);
+                drawGround();
+                drawMushrooms(time);
+                drawSpriteTrail();
+
+                // 游戏对象
+                starlights.forEach(sl => drawStarlight(sl, time));
+                shadowOrbs.forEach(orb => drawShadowOrb(orb, time));
+                if (rainbowCrystal) drawRainbowCrystal(rainbowCrystal, time);
+                drawFxParticles();
+
+                // 精灵
+                const isInvincible = invincibleTimer > 0;
+                drawSprite(spriteX, spriteY, time, isInvincible);
+
+                ctx.restore();
+
+                // 屏幕闪光
+                if (screenFlash > 0) {
+                    ctx.fillStyle = `rgba(255,100,100,${screenFlash * 0.5})`;
+                    ctx.fillRect(0, 0, W, H);
+                }
+
+                // UI（不受震动影响）
+                drawUI(time);
+
+                // 无敌指示器
+                if (isInvincible && gameState === STATE.PLAYING) {
+                    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+                    ctx.fillRect(0, 0, W, H);
+                    ctx.strokeStyle = 'rgba(255,200,200,0.5)';
+                    ctx.lineWidth = 3;
+                    ctx.setLineDash([8, 8]);
+                    ctx.strokeRect(15, 15, W - 30, H - 30);
+                    ctx.setLineDash([]);
+                    ctx.lineWidth = 1;
+                }
+            }
+
+            // ==================== 游戏循环 ====================
+            let lastTime = performance.now();
+            let animTime = 0;
+
+            function gameLoop(timestamp) {
+                let dt = (timestamp - lastTime) / 1000;
+                if (dt <= 0) dt = 0.016;
+                if (dt > 0.2) dt = 0.2; // 防止大帧跳跃
+                lastTime = timestamp;
+                animTime = timestamp * 0.001;
+
+                update(dt);
+                render(animTime);
+
+                // 更新光标位置（移动端隐藏原生光标后）
+                if (cursorGlow && mouseActive) {
+                    cursorGlow.style.left = targetX + 'px';
+                    cursorGlow.style.top = targetY + 'px';
+                }
+
+                requestAnimationFrame(gameLoop);
+            }
+
+            // ==================== 事件处理 ====================
+            canvas.addEventListener('click', (e) => {
+                if (gameState === STATE.INTRO || gameState === STATE.GAMEOVER) {
+                    targetX = e.clientX;
+                    targetY = e.clientY;
+                    spriteX = targetX;
+                    spriteY = targetY;
+                    resetGame();
+                }
+            });
+
+            // 键盘空格也可开始
+            document.addEventListener('keydown', (e) => {
+                if (e.code === 'Space' || e.code === 'KeyR') {
+                    if (gameState === STATE.INTRO || gameState === STATE.GAMEOVER) {
+                        spriteX = targetX;
+                        spriteY = targetY;
+                        resetGame();
+                    }
+                }
+            });
+
+            // 窗口大小变化时更新蘑菇和行星位置
+            window.addEventListener('resize', () => {
+                mushrooms.forEach((shroom, i) => {
+                    shroom.x = (i / MUSHROOM_COUNT) * W + rand(-30, 30);
+                    shroom.groundY = H - 20 - rand(0, 50);
+                });
+                giantPlanet.x = W * 0.78;
+                giantPlanet.y = H * 0.22;
+                giantPlanet.radius = Math.min(W, H) * 0.13;
+                bgSpores.forEach(spore => {
+                    spore.x = Math.random() * W;
+                    spore.y = Math.random() * H;
+                });
+                // 重置星星映射范围
+                stars.forEach(star => {
+                    star.x = Math.random() * W;
+                    star.y = Math.random() * H;
+                });
+            });
+
+            // ==================== 启动 ====================
+            // 初始精灵位置
+            spriteX = W / 2;
+            spriteY = H / 2;
+            targetX = W / 2;
+            targetY = H / 2;
+
+            // 预生成一些星光让开场不空旷
+            for (let i = 0; i < 8; i++) {
+                starlights.push({
+                    x: rand(40, W - 40),
+                    y: rand(40, H - 80),
+                    r: rand(4, 9),
+                    vy: rand(0.8, 2),
+                    vx: rand(-0.4, 0.4),
+                    wobbleAmp: rand(0.3, 1.5),
+                    wobbleSpeed: rand(0.02, 0.06),
+                    wobbleOffset: Math.random() * Math.PI * 2,
+                    hue: 40 + Math.random() * 25,
+                    alpha: 1,
+                    sparkleTimer: Math.random() * Math.PI * 2,
+                    sparkleSpeed: rand(0.08, 0.2),
+                });
+            }
+
+            // 初始光标位置
+            if (cursorGlow) {
+                cursorGlow.style.left = W / 2 + 'px';
+                cursorGlow.style.top = H / 2 + 'px';
+            }
+
+            // 开始循环
+            requestAnimationFrame(gameLoop);
+
+            console.log('🧚✨ 异世界小精灵 · 星光守护 ✨🧚');
+            console.log('🖱️ 移动鼠标引导精灵 | 🖤 躲避暗影球 | ✨ 收集星光');
+            console.log('💎 稀有彩虹水晶提供大量分数和磁吸效果');
+            console.log('🔥 连续收集触发连击加成');
+            console.log('💚 你有5条生命，保护好小精灵吧！');
+            console.log('📱 支持触屏设备 | ⌨️ 按空格键重新开始');
+            console.log('—— 为你的OC异世界小精灵定制的小彩蛋 ——');
+        })();
+    </script>
+</body>
+</html>
